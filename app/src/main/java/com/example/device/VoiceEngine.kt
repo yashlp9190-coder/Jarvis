@@ -33,6 +33,7 @@ class VoiceEngine(
     private var speechRecognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
     private var ttsReady: Boolean = false
+    private var pendingSpeak: (() -> Unit)? = null
     @Volatile
     private var manuallyStopped: Boolean = false
 
@@ -57,6 +58,14 @@ class VoiceEngine(
             tts = TextToSpeech(context.applicationContext) { status ->
                 ttsReady = status == TextToSpeech.SUCCESS
                 if (ttsReady) {
+                    runCatching {
+                        tts?.setAudioAttributes(
+                            android.media.AudioAttributes.Builder()
+                                .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
+                                .build()
+                        )
+                    }
                     tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                         override fun onStart(utteranceId: String?) {
                             _speaking.value = true
@@ -76,6 +85,13 @@ class VoiceEngine(
                             _speaking.value = false
                         }
                     })
+                    val queued = pendingSpeak
+                    pendingSpeak = null
+                    if (queued != null) {
+                        mainHandler.post { queued() }
+                    }
+                } else {
+                    pendingSpeak = null
                 }
             }
         } catch (e: Exception) {
@@ -206,9 +222,20 @@ class VoiceEngine(
     }
 
     fun speak(text: String, languageTag: String, rate: Float, pitch: Float) {
-        if (!ttsReady || text.isBlank()) {
+        if (text.isBlank()) {
             mainHandler.post { onSpeechFinished() }
             return
+        }
+        if (!ttsReady) {
+            pendingSpeak = { speak(text, languageTag, rate, pitch) }
+            if (tts == null) initTts()
+            return
+        }
+        runCatching {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager
+            if (am != null && am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC) == 0) {
+                onErrorMessage("Media volume is 0! Increase volume to hear Jarvis.")
+            }
         }
         val clean = text
             .replace("*", "")
@@ -217,10 +244,18 @@ class VoiceEngine(
             .trim()
             .take(1500)
         try {
-            val locale = Locale.forLanguageTag(languageTag)
-            val result = tts?.setLanguage(locale)
-            if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
-                tts?.setLanguage(Locale.ENGLISH)
+            val candidates = listOf(
+                Locale.forLanguageTag(languageTag),
+                Locale.forLanguageTag("en-IN"),
+                Locale.getDefault(),
+                Locale.ENGLISH,
+                Locale.US
+            )
+            for (loc in candidates) {
+                val res = tts?.setLanguage(loc)
+                if (res != TextToSpeech.LANG_MISSING_DATA && res != TextToSpeech.LANG_NOT_SUPPORTED) {
+                    break
+                }
             }
             tts?.setSpeechRate(rate.coerceIn(0.6f, 1.8f))
             tts?.setPitch(pitch.coerceIn(0.6f, 1.5f))
