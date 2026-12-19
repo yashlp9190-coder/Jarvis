@@ -1,0 +1,102 @@
+{
+  "entities": {
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "A single voice or text conversation turn with Jarvis.",
+      "type": "object",
+      "properties": {
+        "role": { "type": "string", "enum": ["user", "assistant"] },
+        "text": { "type": "string", "description": "Message body text (1..4000 chars)" },
+        "actionBadge": { "type": "string", "description": "Optional device action badge label" },
+        "actionExecuted": { "type": "boolean", "description": "Whether a device action executed" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["role", "text", "actionExecuted", "createdAt"]
+    },
+    "Note": {
+      "title": "Note",
+      "description": "A user or voice-captured note stored in Jarvis Memory.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "content": { "type": "string" },
+        "category": { "type": "string", "enum": ["PERSONAL", "WORK", "IDEA", "VOICE"] },
+        "pinned": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "content", "category", "pinned", "createdAt", "updatedAt"]
+    },
+    "TaskItem": {
+      "title": "TaskItem",
+      "description": "An actionable to-do task managed by voice or UI.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "priority": { "type": "string", "enum": ["LOW", "MEDIUM", "HIGH"] },
+        "completed": { "type": "boolean" },
+        "dueLabel": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "priority", "completed", "createdAt", "updatedAt"]
+    },
+    "Reminder": {
+      "title": "Reminder",
+      "description": "A scheduled reminder that can also trigger an Android system alarm.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "hour": { "type": "integer" },
+        "minute": { "type": "integer" },
+        "repeatMode": { "type": "string", "enum": ["ONCE", "DAILY", "WEEKDAYS"] },
+        "enabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "hour", "minute", "repeatMode", "enabled", "createdAt", "updatedAt"]
+    },
+    "Routine": {
+      "title": "Routine",
+      "description": "A multi-step voice and device control automation macro.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "triggerPhrase": { "type": "string" },
+        "iconKey": { "type": "string" },
+        "torchAction": { "type": "string", "enum": ["UNCHANGED", "ON", "OFF", "SOS"] },
+        "targetVolumePercent": { "type": "integer" },
+        "openAppKey": { "type": "string" },
+        "timerMinutes": { "type": "integer" },
+        "keepScreenAwake": { "type": "boolean" },
+        "speakMessage": { "type": "string" },
+        "runCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "triggerPhrase", "iconKey", "torchAction", "targetVolumePercent", "timerMinutes", "keepScreenAwake", "runCount", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "User's private Jarvis voice/chat history."
+    },
+    "/users/{userId}/notes/{noteId}": {
+      "schema": { "$ref": "#/entities/Note" },
+      "description": "User's private notes captured by voice or keyboard."
+    },
+    "/users/{userId}/tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/TaskItem" },
+      "description": "User's private tasks and to-do items."
+    },
+    "/users/{userId}/reminders/{reminderId}": {
+      "schema": { "$ref": "#/entities/Reminder" },
+      "description": "User's private reminders linked with system alarm intents."
+    },
+    "/users/{userId}/routines/{routineId}": {
+      "schema": { "$ref": "#/entities/Routine" },
+      "description": "User's custom multi-action voice routines."
+    }
+  }
+}

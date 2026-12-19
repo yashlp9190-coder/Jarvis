@@ -1,0 +1,6 @@
+{
+  "name": "Jarvis",
+  "description": "Hands-free AI personal assistant with voice control, smart device actions, routines, notes, reminders, and multimodal vision.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

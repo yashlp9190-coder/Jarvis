@@ -1,0 +1,165 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTimestamp(val) {
+      return val is timestamp && val <= request.time;
+    }
+
+    function isValidChatMessage(data) {
+      return data.role is string && data.role in ['user', 'assistant'] &&
+             data.text is string && data.text.size() >= 1 && data.text.size() <= 4000 &&
+             (!('actionBadge' in data) || (data.actionBadge is string && data.actionBadge.size() <= 120)) &&
+             data.actionExecuted is bool &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidNote(data) {
+      return data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.content is string && data.content.size() >= 1 && data.content.size() <= 4000 &&
+             data.category is string && data.category in ['PERSONAL', 'WORK', 'IDEA', 'VOICE'] &&
+             data.pinned is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidTask(data) {
+      return data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+             data.priority is string && data.priority in ['LOW', 'MEDIUM', 'HIGH'] &&
+             data.completed is bool &&
+             (!('dueLabel' in data) || (data.dueLabel is string && data.dueLabel.size() <= 80)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidReminder(data) {
+      return data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+             data.hour is int && data.hour >= 0 && data.hour <= 23 &&
+             data.minute is int && data.minute >= 0 && data.minute <= 59 &&
+             data.repeatMode is string && data.repeatMode in ['ONCE', 'DAILY', 'WEEKDAYS'] &&
+             data.enabled is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidRoutine(data) {
+      return data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             data.triggerPhrase is string && data.triggerPhrase.size() >= 1 && data.triggerPhrase.size() <= 120 &&
+             data.iconKey is string && data.iconKey.size() >= 1 && data.iconKey.size() <= 32 &&
+             data.torchAction is string && data.torchAction in ['UNCHANGED', 'ON', 'OFF', 'SOS'] &&
+             data.targetVolumePercent is int && data.targetVolumePercent >= -1 && data.targetVolumePercent <= 100 &&
+             (!('openAppKey' in data) || (data.openAppKey is string && data.openAppKey.size() <= 40)) &&
+             data.timerMinutes is int && data.timerMinutes >= 0 && data.timerMinutes <= 180 &&
+             data.keepScreenAwake is bool &&
+             (!('speakMessage' in data) || (data.speakMessage is string && data.speakMessage.size() <= 300)) &&
+             data.runCount is int && data.runCount >= 0 && data.runCount <= 100000 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    match /users/{userId}/messages/{messageId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(messageId);
+      allow create: if isOwner(userId) &&
+                       isValidId(messageId) &&
+                       incoming().keys().hasAll(['role', 'text', 'actionExecuted', 'createdAt']) &&
+                       incoming().keys().hasOnly(['role', 'text', 'actionBadge', 'actionExecuted', 'createdAt']) &&
+                       isValidChatMessage(incoming());
+      allow update: if isOwner(userId) &&
+                       isValidId(messageId) &&
+                       isValidChatMessage(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().role == existing().role &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['text', 'actionBadge', 'actionExecuted']);
+      allow delete: if isOwner(userId) && isValidId(messageId);
+    }
+
+    match /users/{userId}/notes/{noteId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(noteId);
+      allow create: if isOwner(userId) &&
+                       isValidId(noteId) &&
+                       incoming().keys().hasAll(['title', 'content', 'category', 'pinned', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['title', 'content', 'category', 'pinned', 'createdAt', 'updatedAt']) &&
+                       isValidNote(incoming());
+      allow update: if isOwner(userId) &&
+                       isValidId(noteId) &&
+                       isValidNote(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['title', 'content', 'category', 'pinned', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(noteId);
+    }
+
+    match /users/{userId}/tasks/{taskId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(taskId);
+      allow create: if isOwner(userId) &&
+                       isValidId(taskId) &&
+                       incoming().keys().hasAll(['title', 'priority', 'completed', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['title', 'priority', 'completed', 'dueLabel', 'createdAt', 'updatedAt']) &&
+                       isValidTask(incoming());
+      allow update: if isOwner(userId) &&
+                       isValidId(taskId) &&
+                       isValidTask(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['title', 'priority', 'completed', 'dueLabel', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(taskId);
+    }
+
+    match /users/{userId}/reminders/{reminderId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(reminderId);
+      allow create: if isOwner(userId) &&
+                       isValidId(reminderId) &&
+                       incoming().keys().hasAll(['title', 'hour', 'minute', 'repeatMode', 'enabled', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['title', 'hour', 'minute', 'repeatMode', 'enabled', 'createdAt', 'updatedAt']) &&
+                       isValidReminder(incoming());
+      allow update: if isOwner(userId) &&
+                       isValidId(reminderId) &&
+                       isValidReminder(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['title', 'hour', 'minute', 'repeatMode', 'enabled', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(reminderId);
+    }
+
+    match /users/{userId}/routines/{routineId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(routineId);
+      allow create: if isOwner(userId) &&
+                       isValidId(routineId) &&
+                       incoming().keys().hasAll(['name', 'triggerPhrase', 'iconKey', 'torchAction', 'targetVolumePercent', 'timerMinutes', 'keepScreenAwake', 'runCount', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['name', 'triggerPhrase', 'iconKey', 'torchAction', 'targetVolumePercent', 'openAppKey', 'timerMinutes', 'keepScreenAwake', 'speakMessage', 'runCount', 'createdAt', 'updatedAt']) &&
+                       isValidRoutine(incoming());
+      allow update: if isOwner(userId) &&
+                       isValidId(routineId) &&
+                       isValidRoutine(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'triggerPhrase', 'iconKey', 'torchAction', 'targetVolumePercent', 'openAppKey', 'timerMinutes', 'keepScreenAwake', 'speakMessage', 'runCount', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(routineId);
+    }
+  }
+}
