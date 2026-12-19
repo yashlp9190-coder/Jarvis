@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutId="mic_quick"
+        android:shortcutShortLabel="@string/shortcut_mic">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="com.example.MainActivity"
+            android:targetPackage="com.aistudio.jarvisassistant.krvtzx">
+            <extra android:name="jarvis_widget_action" android:value="mic" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutId="sos_quick"
+        android:shortcutShortLabel="@string/shortcut_sos">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="com.example.MainActivity"
+            android:targetPackage="com.aistudio.jarvisassistant.krvtzx">
+            <extra android:name="jarvis_widget_action" android:value="safety" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutId="calc_quick"
+        android:shortcutShortLabel="@string/shortcut_calc">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="com.example.MainActivity"
+            android:targetPackage="com.aistudio.jarvisassistant.krvtzx">
+            <extra android:name="jarvis_widget_action" android:value="calcs" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutId="scan_quick"
+        android:shortcutShortLabel="@string/shortcut_scan">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="com.example.MainActivity"
+            android:targetPackage="com.aistudio.jarvisassistant.krvtzx">
+            <extra android:name="jarvis_widget_action" android:value="scan" />
+        </intent>
+    </shortcut>
+</shortcuts>

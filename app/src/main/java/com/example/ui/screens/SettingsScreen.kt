@@ -1,5 +1,13 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
+import android.content.pm.PackageManager
+import android.os.Build
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -22,8 +30,11 @@ import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.Widgets
+import androidx.core.content.ContextCompat
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -56,7 +67,9 @@ import coil.compose.AsyncImage
 import com.example.auth.performSignOut
 import com.example.data.JarvisLanguage
 import com.example.data.ResponseStyle
+import com.example.device.JarvisWakeService
 import com.example.ui.JarvisViewModel
+import com.example.widget.JarvisWidgetProvider
 import com.example.ui.components.HudCard
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusPill
@@ -78,9 +91,22 @@ fun SettingsScreen(
     val credentialManager = remember(context) { CredentialManager.create(context) }
     val user = Firebase.auth.currentUser
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val wakeRunning by JarvisWakeService.isRunning.collectAsStateWithLifecycle()
 
     var nicknameDraft by remember(settings.userNickname) { mutableStateOf(settings.userNickname) }
     var showCheatSheet by remember { mutableStateOf(false) }
+
+    val wakePermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { result ->
+        val micGranted = result[Manifest.permission.RECORD_AUDIO] == true ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        if (micGranted) {
+            JarvisWakeService.start(context)
+        } else {
+            Toast.makeText(context, "Microphone permission is needed for Hey Jarvis.", Toast.LENGTH_SHORT).show()
+        }
+    }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -237,6 +263,70 @@ fun SettingsScreen(
             }
         }
 
+        // Background Wake-Word & Home Widget
+        item {
+            HudCard(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Rounded.Mic, contentDescription = null, tint = ArcCyan, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Column {
+                                Text("Background \"Hey Jarvis\"", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    text = if (wakeRunning) "Active • persistent notification shown" else "Starts foreground mic service when enabled",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (wakeRunning) EmeraldReady else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = wakeRunning,
+                            onCheckedChange = { enable ->
+                                if (enable) {
+                                    val perms = buildList {
+                                        add(Manifest.permission.RECORD_AUDIO)
+                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                            add(Manifest.permission.POST_NOTIFICATIONS)
+                                        }
+                                    }
+                                    wakePermLauncher.launch(perms.toTypedArray())
+                                } else {
+                                    JarvisWakeService.stop(context)
+                                }
+                            },
+                            modifier = Modifier.testTag("wake_service_switch")
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                val mgr = AppWidgetManager.getInstance(context)
+                                val provider = ComponentName(context, JarvisWidgetProvider::class.java)
+                                if (mgr.isRequestPinAppWidgetSupported) {
+                                    mgr.requestPinAppWidget(provider, null, null)
+                                } else {
+                                    Toast.makeText(context, "Long-press your home screen -> Widgets -> Jarvis.", Toast.LENGTH_LONG).show()
+                                }
+                            } else {
+                                Toast.makeText(context, "Long-press your home screen -> Widgets -> Jarvis.", Toast.LENGTH_LONG).show()
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth().testTag("pin_widget_button")
+                    ) {
+                        Icon(Icons.Rounded.Widgets, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Pin Jarvis Home Screen Widget")
+                    }
+                }
+            }
+        }
+
         // Utilities & Account Actions
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -280,12 +370,12 @@ fun SettingsScreen(
             text = {
                 Text(
                     text = "• Hardware: \"Torch on\", \"Torch off\", \"SOS strobe\", \"Volume 70%\", \"Phone vibrate\", \"Silent mode\"\n" +
-                        "• Apps: \"YouTube khol do\", \"WhatsApp open karo\", \"Chrome\", \"Spotify\", \"Maps\", \"Camera\"\n" +
-                        "• Clock: \"Alarm laga do 6:30 AM\", \"5 minute ka timer lagao\"\n" +
-                        "• Comms: \"Dial 9876543210\", \"Send SMS\", \"Open email\", \"Share this\"\n" +
-                        "• Settings: \"Wi-Fi panel kholo\", \"Bluetooth settings\", \"Display brightness\", \"Battery saver\"\n" +
+                        "• Apps & Media: \"YouTube pe Arijit Singh chalao\", \"WhatsApp message bhejo\", \"Chrome\", \"Spotify\", \"Maps\", \"Camera\"\n" +
+                        "• Clock: \"Alarm laga do 6:30 AM\", \"5 minute ka timer lagao\", \"Start 25 min pomodoro\"\n" +
+                        "• Suite Tools: \"Chai 20 rupaye add karo\", \"Add habit workout\", \"Delhi ka mausam batao\", \"Physics quiz start karo\"\n" +
                         "• Memory: \"Note likh...\", \"Task add karo...\", \"Reminder set karo...\", \"Daily briefing\"\n" +
-                        "• Vision: Tap Gallery or Camera icon in chat to analyze photos with AI\n" +
+                        "• Vision & Scan: Gallery/Camera in chat, PDF Reader & QR/OCR Scanner inside Suite\n" +
+                        "• Background: Enable \"Hey Jarvis\" service in Settings (stop anytime from notification)\n" +
                         "• Stop: \"Stop\", \"Chup ho jao\", \"Quiet\"",
                     style = MaterialTheme.typography.bodySmall
                 )

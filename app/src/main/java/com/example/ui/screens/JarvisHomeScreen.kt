@@ -20,16 +20,18 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -69,6 +71,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -137,9 +140,17 @@ fun JarvisHomeScreen(
             try {
                 val bitmap: Bitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                     val src = ImageDecoder.createSource(context.contentResolver, uri)
-                    ImageDecoder.decodeBitmap(src) { decoder, _, _ ->
+                    ImageDecoder.decodeBitmap(src) { decoder, info, _ ->
                         decoder.isMutableRequired = true
                         decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                        val maxSide = maxOf(info.size.width, info.size.height)
+                        if (maxSide > 1024) {
+                            val ratio = 1024f / maxSide.toFloat()
+                            decoder.setTargetSize(
+                                (info.size.width * ratio).toInt().coerceAtLeast(1),
+                                (info.size.height * ratio).toInt().coerceAtLeast(1)
+                            )
+                        }
                     }
                 } else {
                     @Suppress("DEPRECATION")
@@ -307,11 +318,12 @@ fun JarvisHomeScreen(
                     )
                 }
 
+                val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
                 ArcReactorOrb(
                     mode = orbMode,
                     rmsLevel = rmsLevel,
                     onClick = { triggerVoiceCapture() },
-                    size = 152.dp
+                    size = if (imeVisible) 96.dp else 152.dp
                 )
 
                 val helperLine = when {
@@ -443,7 +455,10 @@ fun JarvisHomeScreen(
                     }
                 }
             } else {
-                items(messages, key = { it.id.ifBlank { "${it.role}_${it.text.hashCode()}" } }) { msg ->
+                itemsIndexed(
+                    items = messages,
+                    key = { index, msg -> msg.id.ifBlank { "pending_${index}_${msg.role}" } }
+                ) { _, msg ->
                     ChatBubble(msg)
                 }
             }
@@ -494,7 +509,13 @@ fun JarvisHomeScreen(
                     )
                 }
                 IconButton(
-                    onClick = { cameraPreviewLauncher.launch(null) },
+                    onClick = {
+                        try {
+                            cameraPreviewLauncher.launch(null)
+                        } catch (e: Exception) {
+                            micNotice = "Camera is unavailable on this device. Pick a photo from gallery instead."
+                        }
+                    },
                     modifier = Modifier.testTag("camera_vision_button")
                 ) {
                     Icon(

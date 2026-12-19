@@ -6,10 +6,10 @@
       "type": "object",
       "properties": {
         "role": { "type": "string", "enum": ["user", "assistant"] },
-        "text": { "type": "string", "description": "Message body text (1..4000 chars)" },
-        "actionBadge": { "type": "string", "description": "Optional device action badge label" },
-        "actionExecuted": { "type": "boolean", "description": "Whether a device action executed" },
-        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+        "text": { "type": "string" },
+        "actionBadge": { "type": "string" },
+        "actionExecuted": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["role", "text", "actionExecuted", "createdAt"]
     },
@@ -75,6 +75,34 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["name", "triggerPhrase", "iconKey", "torchAction", "targetVolumePercent", "timerMinutes", "keepScreenAwake", "runCount", "createdAt", "updatedAt"]
+    },
+    "Expense": {
+      "title": "Expense",
+      "description": "A user or voice-logged personal expense record.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "amount": { "type": "number" },
+        "category": { "type": "string", "enum": ["FOOD", "TRAVEL", "SHOPPING", "BILLS", "HEALTH", "OTHER"] },
+        "note": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "amount", "category", "createdAt", "updatedAt"]
+    },
+    "Habit": {
+      "title": "Habit",
+      "description": "A daily habit with streak tracking.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "targetLabel": { "type": "string" },
+        "streak": { "type": "integer" },
+        "lastDoneDay": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "targetLabel", "streak", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -97,6 +125,14 @@
     "/users/{userId}/routines/{routineId}": {
       "schema": { "$ref": "#/entities/Routine" },
       "description": "User's custom multi-action voice routines."
+    },
+    "/users/{userId}/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/Expense" },
+      "description": "User's private expense tracker entries."
+    },
+    "/users/{userId}/habits/{habitId}": {
+      "schema": { "$ref": "#/entities/Habit" },
+      "description": "User's private daily habits and streaks."
     }
   }
 }

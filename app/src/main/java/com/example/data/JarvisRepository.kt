@@ -70,7 +70,8 @@ class JarvisRepository(private val db: FirebaseFirestore) {
     }
 
     fun observeMessages(): Flow<List<ChatMessage>> =
-        observeSubcollection("messages", "createdAt", descending = false, limitCount = 120L, clazz = ChatMessage::class.java)
+        observeSubcollection("messages", "createdAt", descending = true, limitCount = 120L, clazz = ChatMessage::class.java)
+            .map { it.reversed() }
 
     fun observeNotes(): Flow<List<NoteItem>> =
         observeSubcollection("notes", "updatedAt", descending = true, limitCount = 100L, clazz = NoteItem::class.java)
@@ -83,6 +84,12 @@ class JarvisRepository(private val db: FirebaseFirestore) {
 
     fun observeRoutines(): Flow<List<RoutineItem>> =
         observeSubcollection("routines", "createdAt", descending = false, limitCount = 50L, clazz = RoutineItem::class.java)
+
+    fun observeExpenses(): Flow<List<ExpenseItem>> =
+        observeSubcollection("expenses", "createdAt", descending = true, limitCount = 150L, clazz = ExpenseItem::class.java)
+
+    fun observeHabits(): Flow<List<HabitItem>> =
+        observeSubcollection("habits", "createdAt", descending = false, limitCount = 60L, clazz = HabitItem::class.java)
 
     // --- Messages ---
 
@@ -359,14 +366,13 @@ class JarvisRepository(private val db: FirebaseFirestore) {
         }
     }
 
-    suspend fun incrementRoutineRunCount(routineId: String, currentCount: Long): Result<Unit> {
+    suspend fun incrementRoutineRunCount(routineId: String, @Suppress("UNUSED_PARAMETER") currentCount: Long): Result<Unit> {
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/routines/$routineId"
         return try {
             val uid = requireUserId()
             val docRef = userCol(uid, "routines").document(routineId)
             docPath = docRef.path
-            val next = (currentCount + 1L).coerceIn(0L, 100000L)
-            docRef.update(mapOf("runCount" to next, "updatedAt" to FieldValue.serverTimestamp())).await()
+            docRef.update(mapOf("runCount" to FieldValue.increment(1L), "updatedAt" to FieldValue.serverTimestamp())).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -377,6 +383,92 @@ class JarvisRepository(private val db: FirebaseFirestore) {
     }
 
     suspend fun deleteRoutine(routineId: String): Result<Unit> = deleteDoc("routines", routineId)
+
+    // --- Expenses ---
+
+    suspend fun addExpense(
+        title: String,
+        amount: Double,
+        category: ExpenseCategory = ExpenseCategory.OTHER,
+        note: String? = null
+    ): Result<String> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/expenses"
+        return try {
+            val uid = requireUserId()
+            val safeTitle = title.trim().take(120).ifBlank { "Expense" }
+            val safeAmount = amount.coerceIn(0.0, 10_000_000.0)
+            val docRef = userCol(uid, "expenses").document()
+            docPath = docRef.path
+            val payload = mutableMapOf<String, Any?>(
+                "title" to safeTitle,
+                "amount" to safeAmount,
+                "category" to category.name,
+                "note" to note?.trim()?.take(200)?.takeIf { it.isNotEmpty() },
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            ).filterValues { it != null }
+            docRef.set(payload).await()
+            Result.success(docRef.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteExpense(expenseId: String): Result<Unit> = deleteDoc("expenses", expenseId)
+
+    // --- Habits ---
+
+    suspend fun addHabit(title: String, targetLabel: String): Result<String> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/habits"
+        return try {
+            val uid = requireUserId()
+            val safeTitle = title.trim().take(120).ifBlank { "Daily Habit" }
+            val safeTarget = targetLabel.trim().take(60).ifBlank { "Daily" }
+            val docRef = userCol(uid, "habits").document()
+            docPath = docRef.path
+            val payload = mapOf(
+                "title" to safeTitle,
+                "targetLabel" to safeTarget,
+                "streak" to 0L,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            docRef.set(payload).await()
+            Result.success(docRef.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun checkInHabit(habitId: String, nextStreak: Long, dayKey: String): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/habits/$habitId"
+        return try {
+            val uid = requireUserId()
+            val docRef = userCol(uid, "habits").document(habitId)
+            docPath = docRef.path
+            docRef.update(
+                mapOf(
+                    "streak" to nextStreak.coerceIn(0L, 10_000L),
+                    "lastDoneDay" to dayKey.take(16),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteHabit(habitId: String): Result<Unit> = deleteDoc("habits", habitId)
 
     private suspend fun deleteDoc(subcollection: String, docId: String): Result<Unit> {
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/$subcollection/$docId"

@@ -1,6 +1,11 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -86,6 +92,9 @@ fun MemoryScreen(
     val tasksState by viewModel.tasksState.collectAsStateWithLifecycle()
     val notesState by viewModel.notesState.collectAsStateWithLifecycle()
     val remindersState by viewModel.remindersState.collectAsStateWithLifecycle()
+    val notifLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { }
 
     Box(modifier = modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -153,6 +162,16 @@ fun MemoryScreen(
                                     )
                                 }
                             } else {
+                                item {
+                                    OutlinedButton(
+                                        onClick = { viewModel.suite.exportNotesReport(s.data) },
+                                        modifier = Modifier.fillMaxWidth().testTag("export_notes_button")
+                                    ) {
+                                        Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Export All Notes (${s.data.size})")
+                                    }
+                                }
                                 val sorted = s.data.sortedByDescending { it.pinned }
                                 items(sorted, key = { it.id }) { note ->
                                     NoteRow(
@@ -225,6 +244,9 @@ fun MemoryScreen(
             else -> AddReminderDialog(
                 onDismiss = { showAddDialog = false },
                 onSave = { title, h, m, repeat, setAlarm ->
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
                     viewModel.addReminder(title, h, m, repeat, setAlarm)
                     showAddDialog = false
                 }
@@ -316,28 +338,38 @@ private fun ReminderRow(
 ) {
     val timeText = "%02d:%02d".format(reminder.hour, reminder.minute)
     HudCard(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = ArcCyan.copy(alpha = 0.14f),
-                border = BorderStroke(1.dp, ArcCyan.copy(alpha = 0.4f))
+        Column(modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 8.dp, top = 12.dp, bottom = 8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(timeText, style = MaterialTheme.typography.titleLarge, color = ArcCyan, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = ArcCyan.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, ArcCyan.copy(alpha = 0.4f))
+                ) {
+                    Text(timeText, style = MaterialTheme.typography.titleLarge, color = ArcCyan, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(reminder.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(reminder.repeatMode, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Switch(checked = reminder.enabled, onCheckedChange = { onToggle() })
             }
-            Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(reminder.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(reminder.repeatMode, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            IconButton(onClick = onSetAlarm) {
-                Icon(Icons.Rounded.Alarm, contentDescription = "Push to Android Alarm", tint = AmberListening)
-            }
-            Switch(checked = reminder.enabled, onCheckedChange = { onToggle() })
-            IconButton(onClick = onDelete) {
-                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete reminder", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(onClick = onSetAlarm) {
+                    Icon(Icons.Rounded.Alarm, contentDescription = null, tint = AmberListening, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Set Alarm", color = AmberListening)
+                }
+                IconButton(onClick = onDelete) {
+                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete reminder", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
         }
     }
@@ -381,8 +413,11 @@ private fun AddNoteDialog(onDismiss: () -> Unit, onSave: (String, String, NoteCa
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Title") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = content, onValueChange = { content = it }, label = { Text("Content") }, minLines = 3, modifier = Modifier.fillMaxWidth())
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    NoteCategory.entries.take(3).forEach { c ->
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    NoteCategory.entries.forEach { c ->
                         FilterChip(selected = category == c, onClick = { category = c }, label = { Text(c.label) })
                     }
                 }

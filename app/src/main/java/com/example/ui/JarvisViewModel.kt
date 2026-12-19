@@ -10,11 +10,13 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.ChatMessage
 import com.example.data.DataUiState
 import com.example.data.DeviceTelemetry
+import com.example.data.ExpenseCategory
 import com.example.data.JarvisActionType
 import com.example.data.JarvisAiService
 import com.example.data.JarvisPreferences
 import com.example.data.JarvisRepository
 import com.example.data.JarvisSettings
+import com.example.data.JarvisToolboxStore
 import com.example.data.NoteCategory
 import com.example.data.NoteItem
 import com.example.data.ReminderItem
@@ -25,8 +27,14 @@ import com.example.data.TaskItem
 import com.example.data.TaskPriority
 import com.example.data.TorchAction
 import com.example.device.ActionResult
+import com.example.device.AudioSynthEngine
+import com.example.device.JarvisEventMonitor
+import com.example.device.LiveFeedsService
 import com.example.device.PhoneController
+import com.example.device.ReminderScheduler
+import com.example.device.SensorHudEngine
 import com.example.device.VoiceEngine
+import com.example.device.WeatherService
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
@@ -77,7 +85,7 @@ class JarvisViewModel(
 
     val settings: StateFlow<JarvisSettings> = preferences.settings.stateIn(
         scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000L),
+        started = SharingStarted.Eagerly,
         initialValue = JarvisSettings()
     )
 
@@ -111,16 +119,19 @@ class JarvisViewModel(
         context = appContext,
         onFinalTranscript = { transcript -> submitCommand(transcript) },
         onSpeechFinished = {
-            if (settings.value.handsFreeLoop && !_isThinking.value) {
+            if (settings.value.handsFreeLoop && !_isThinking.value && voiceEngine.hasAudioPermission()) {
                 viewModelScope.launch {
                     delay(480L)
-                    if (settings.value.handsFreeLoop && !_isThinking.value) {
+                    if (settings.value.handsFreeLoop && !_isThinking.value && voiceEngine.hasAudioPermission()) {
                         startListening()
                     }
                 }
             }
         },
-        onErrorMessage = { msg -> _statusBanner.value = msg }
+        onErrorMessage = { msg -> _statusBanner.value = msg },
+        onPermissionMissing = {
+            viewModelScope.launch { preferences.setHandsFreeLoop(false) }
+        }
     )
 
     val isListening: StateFlow<Boolean> = voiceEngine.listening
@@ -128,7 +139,89 @@ class JarvisViewModel(
     val partialTranscript: StateFlow<String> = voiceEngine.partialText
     val rmsLevel: StateFlow<Float> = voiceEngine.rmsLevel
 
+    private val weatherService = WeatherService()
+    private val sensorEngine = SensorHudEngine(appContext)
+    val toolboxStore = JarvisToolboxStore(appContext)
+    val audioSynth = AudioSynthEngine()
+    val liveFeeds = LiveFeedsService()
+    val jarvisAi: JarvisAiService get() = aiService
+    val jarvisPhone: PhoneController get() = phoneController
+
+    private val _pendingOpenChat = MutableStateFlow(false)
+    val pendingOpenChat: StateFlow<Boolean> = _pendingOpenChat.asStateFlow()
+
+    fun requestOpenChatAndListen() {
+        _pendingOpenChat.value = true
+    }
+
+    fun consumePendingOpenChat() {
+        _pendingOpenChat.value = false
+    }
+
+    fun locationShareText(): String {
+        val loc = sensorEngine.getLastLocationOrNull()
+        return if (loc != null) {
+            "My location: https://maps.google.com/?q=%.5f,%.5f".format(java.util.Locale.US, loc.latitude, loc.longitude)
+        } else {
+            "Location unavailable (please enable GPS)."
+        }
+    }
+
+    private val eventMonitor = JarvisEventMonitor(
+        context = appContext,
+        onShake = {
+            phoneController.vibratePulse(130L)
+            requestOpenChatAndListen()
+        },
+        onSpeakAlert = { msg ->
+            val s = settings.value
+            voiceEngine.speak(msg, s.languageTag, s.speechRate, s.speechPitch)
+        }
+    )
+
+    val suite: JarvisSuiteController = JarvisSuiteController(
+        appContext = appContext,
+        scope = viewModelScope,
+        repository = repository,
+        aiService = aiService,
+        phoneController = phoneController,
+        weatherService = weatherService,
+        sensorEngine = sensorEngine,
+        getSettings = { settings.value },
+        notifyBanner = { msg -> _statusBanner.value = msg },
+        speakIfAllowed = { msg ->
+            val s = settings.value
+            if (s.autoSpeakReplies) {
+                voiceEngine.speak(msg, s.languageTag, s.speechRate, s.speechPitch)
+            }
+        }
+    )
+
+    private val _selectedSuiteTab = MutableStateFlow(0)
+    val selectedSuiteTab: StateFlow<Int> = _selectedSuiteTab.asStateFlow()
+
+    private val _pendingOpenSuite = MutableStateFlow(false)
+    val pendingOpenSuite: StateFlow<Boolean> = _pendingOpenSuite.asStateFlow()
+
+    fun selectSuiteTab(index: Int) {
+        _selectedSuiteTab.value = index.coerceIn(0, 21)
+    }
+
+    fun requestOpenSuiteTab(index: Int) {
+        _selectedSuiteTab.value = index.coerceIn(0, 21)
+        _pendingOpenSuite.value = true
+    }
+
+    fun consumePendingOpenSuite() {
+        _pendingOpenSuite.value = false
+    }
+
     init {
+        viewModelScope.launch {
+            toolboxStore.alertsConfig.collect { cfg ->
+                eventMonitor.applyConfig(cfg)
+            }
+        }
         viewModelScope.launch {
             while (true) {
                 _telemetry.value = phoneController.readTelemetry()
@@ -195,6 +288,16 @@ class JarvisViewModel(
             phrase.length >= 3 && lower.contains(phrase)
         }
         if (matchedRoutine != null) {
+            viewModelScope.launch {
+                repository.addMessage(role = "user", text = text)
+                repository.addMessage(
+                    role = "assistant",
+                    text = matchedRoutine.speakMessage?.takeIf { it.isNotBlank() }
+                        ?: "${matchedRoutine.name} activated, ${settings.value.userNickname}.",
+                    actionBadge = "Routine: ${matchedRoutine.name}",
+                    actionExecuted = true
+                )
+            }
             runRoutine(matchedRoutine, announce = true)
             return
         }
@@ -202,7 +305,10 @@ class JarvisViewModel(
         viewModelScope.launch {
             _isThinking.value = true
             _streamingReply.value = ""
-            repository.addMessage(role = "user", text = text)
+            val userMsgResult = repository.addMessage(role = "user", text = text)
+            if (userMsgResult.isFailure) {
+                _statusBanner.value = "Warning: could not save message to cloud."
+            }
 
             try {
                 val currentSettings = settings.value
@@ -393,8 +499,12 @@ class JarvisViewModel(
                 val title = param.ifBlank { "Reminder" }
                 val (h, m) = parseHourMinute(secondary)
                 val res = repository.addReminder(title = title, hour = h, minute = m, repeatMode = RepeatMode.ONCE)
-                if (res.isSuccess) ActionResult(true, "Reminder %02d:%02d".format(h, m), title)
-                else ActionResult(false, "Reminder Failed", res.exceptionOrNull()?.localizedMessage ?: "Error")
+                if (res.isSuccess) {
+                    res.getOrNull()?.let { id ->
+                        ReminderScheduler.schedule(appContext, id, title, h, m, RepeatMode.ONCE)
+                    }
+                    ActionResult(true, "Reminder %02d:%02d".format(h, m), title)
+                } else ActionResult(false, "Reminder Failed", res.exceptionOrNull()?.localizedMessage ?: "Error")
             }
             JarvisActionType.RUN_ROUTINE -> {
                 val target = routines.firstOrNull {
@@ -415,17 +525,111 @@ class JarvisViewModel(
                 val remCount = (remindersState.value as? DataUiState.Success)?.data?.count { it.enabled } ?: 0
                 ActionResult(true, "Daily Briefing", "${t.batteryPercent}% battery • $taskCount tasks • $remCount reminders")
             }
+            JarvisActionType.PLAY_YOUTUBE -> phoneController.searchYouTube(param)
+            JarvisActionType.SEND_WHATSAPP -> phoneController.sendWhatsApp(param, secondary)
+            JarvisActionType.ADD_EXPENSE -> {
+                val (title, amount) = parseExpenseParam(param)
+                val cat = ExpenseCategory.fromRaw(secondary)
+                if (amount > 0.0) {
+                    val res = repository.addExpense(title, amount, cat)
+                    if (res.isSuccess) {
+                        requestOpenSuiteTab(1)
+                        ActionResult(true, "Expense ₹%.0f".format(amount), "$title (${cat.label})")
+                    } else {
+                        ActionResult(false, "Expense Failed", res.exceptionOrNull()?.localizedMessage ?: "Error")
+                    }
+                } else {
+                    ActionResult(false, "Invalid Amount", "Say an amount like 'Chai 20 rupaye add karo'.")
+                }
+            }
+            JarvisActionType.ADD_HABIT -> {
+                val title = param.ifBlank { "Daily Habit" }
+                val target = secondary.ifBlank { "Daily" }
+                val res = repository.addHabit(title, target)
+                if (res.isSuccess) {
+                    requestOpenSuiteTab(2)
+                    ActionResult(true, "Habit Added", "$title ($target)")
+                } else {
+                    ActionResult(false, "Habit Failed", res.exceptionOrNull()?.localizedMessage ?: "Error")
+                }
+            }
+            JarvisActionType.CHECK_HABIT -> {
+                val habits = (suite.habitsState.value as? DataUiState.Success)?.data.orEmpty()
+                val match = habits.firstOrNull {
+                    it.title.equals(param, ignoreCase = true) ||
+                        it.title.contains(param, ignoreCase = true) ||
+                        param.contains(it.title, ignoreCase = true)
+                }
+                if (match != null) {
+                    suite.checkInHabit(match)
+                    requestOpenSuiteTab(2)
+                    ActionResult(true, "Habit Checked", "${match.title} streak updated!")
+                } else {
+                    ActionResult(false, "Habit Not Found", "No habit matched '$param'.")
+                }
+            }
+            JarvisActionType.CHECK_WEATHER -> {
+                requestOpenSuiteTab(5)
+                if (param.isNotBlank()) {
+                    suite.fetchWeatherByCity(param, speakResult = true)
+                    ActionResult(true, "Weather: $param", "Fetching live forecast...")
+                } else {
+                    suite.fetchWeatherFromGps(speakResult = true)
+                    ActionResult(true, "Live Weather", "Checking forecast for your location...")
+                }
+            }
+            JarvisActionType.START_POMODORO -> {
+                val mins = param.filter { it.isDigit() }.toIntOrNull()?.coerceIn(1, 120) ?: 25
+                val label = secondary.ifBlank { "Focus Sprint" }
+                suite.setPomodoroPreset(mins, label)
+                suite.startOrResumePomodoro()
+                requestOpenSuiteTab(3)
+                ActionResult(true, "Focus ${mins}m", "$label started.")
+            }
+            JarvisActionType.START_QUIZ -> {
+                val topic = param.ifBlank { "General Knowledge" }
+                val diff = secondary.ifBlank { "medium" }
+                suite.startQuiz(topic, diff, speakFirst = true)
+                requestOpenSuiteTab(6)
+                ActionResult(true, "Quiz: $topic", "Generating $diff quiz...")
+            }
         }
     }
 
+    private fun parseExpenseParam(raw: String): Pair<String, Double> {
+        val trimmed = raw.trim()
+        if (trimmed.contains("|")) {
+            val parts = trimmed.split("|", limit = 2)
+            val title = parts[0].trim().ifBlank { "Expense" }
+            val amt = Regex("(\\d+(?:\\.\\d+)?)").find(parts[1])?.groupValues?.get(1)?.toDoubleOrNull() ?: 0.0
+            return title to amt
+        }
+        val numMatch = Regex("(\\d+(?:\\.\\d+)?)").findAll(trimmed).lastOrNull()
+        val amt = numMatch?.groupValues?.get(1)?.toDoubleOrNull() ?: 0.0
+        val title = if (numMatch != null) {
+            trimmed.removeRange(numMatch.range).replace(Regex("(?i)\\b(rs|inr|rupees?|rupaye|₹)\\b"), "").trim()
+        } else {
+            trimmed
+        }
+        return title.ifBlank { "Expense" } to amt
+    }
+
     private fun parseHourMinute(raw: String): Pair<Int, Int> {
+        val isPm = raw.contains("pm", ignoreCase = true)
+        val isAm = raw.contains("am", ignoreCase = true)
         val match = Regex("(\\d{1,2})[:.](\\d{2})").find(raw)
         if (match != null) {
-            return match.groupValues[1].toInt().coerceIn(0, 23) to match.groupValues[2].toInt().coerceIn(0, 59)
+            var h = match.groupValues[1].toInt().coerceIn(0, 23)
+            val m = match.groupValues[2].toInt().coerceIn(0, 59)
+            if (isPm && h in 1..11) h += 12
+            if (isAm && h == 12) h = 0
+            return h to m
         }
-        val singleHour = Regex("(\\d{1,2})").find(raw)?.groupValues?.get(1)?.toIntOrNull()
-        val pmBonus = if (raw.contains("pm", ignoreCase = true) && (singleHour ?: 0) < 12) 12 else 0
-        return ((singleHour ?: 7) + pmBonus).coerceIn(0, 23) to 0
+        val singleHour = Regex("(\\d{1,2})").find(raw)?.groupValues?.get(1)?.toIntOrNull() ?: 7
+        var h = singleHour.coerceIn(0, 23)
+        if (isPm && h in 1..11) h += 12
+        if (isAm && h == 12) h = 0
+        return h to 0
     }
 
     // --- Direct Hardware Controls ---
@@ -609,8 +813,11 @@ class JarvisViewModel(
         viewModelScope.launch {
             val res = repository.addReminder(title, hour, minute, repeatMode)
             if (res.isSuccess) {
+                res.getOrNull()?.let { id ->
+                    ReminderScheduler.schedule(appContext, id, title, hour, minute, repeatMode)
+                }
                 if (alsoSetAlarm) phoneController.setAlarm(hour, minute, title)
-                _statusBanner.value = "Reminder set for %02d:%02d".format(hour, minute)
+                _statusBanner.value = "Reminder notification set for %02d:%02d".format(hour, minute)
             } else {
                 _errorText.value = res.exceptionOrNull()?.localizedMessage
             }
@@ -618,11 +825,22 @@ class JarvisViewModel(
     }
 
     fun toggleReminder(reminder: ReminderItem) {
-        viewModelScope.launch { repository.toggleReminderEnabled(reminder.id, !reminder.enabled) }
+        viewModelScope.launch {
+            val next = !reminder.enabled
+            repository.toggleReminderEnabled(reminder.id, next)
+            if (next) {
+                ReminderScheduler.scheduleItem(appContext, reminder.copy(enabled = true))
+            } else {
+                ReminderScheduler.cancel(appContext, reminder.id)
+            }
+        }
     }
 
     fun deleteReminder(id: String) {
-        viewModelScope.launch { repository.deleteReminder(id) }
+        viewModelScope.launch {
+            ReminderScheduler.cancel(appContext, id)
+            repository.deleteReminder(id)
+        }
     }
 
     fun triggerAlarmFromReminder(reminder: ReminderItem) {
@@ -643,6 +861,7 @@ class JarvisViewModel(
     fun setSpeechRate(rate: Float) { viewModelScope.launch { preferences.setSpeechRate(rate) } }
     fun setSpeechPitch(pitch: Float) { viewModelScope.launch { preferences.setSpeechPitch(pitch) } }
     fun setKeepScreenAwake(enabled: Boolean) { viewModelScope.launch { preferences.setKeepScreenAwake(enabled) } }
+    fun setMonthlyBudget(budget: Float) { viewModelScope.launch { preferences.setMonthlyBudget(budget) } }
 
     fun testVoice() {
         val s = settings.value
@@ -662,7 +881,10 @@ class JarvisViewModel(
     }
 
     override fun onCleared() {
-        phoneController.stopSos()
+        eventMonitor.release()
+        audioSynth.stop()
+        suite.release()
+        phoneController.release()
         voiceEngine.release()
         super.onCleared()
     }

@@ -116,6 +116,14 @@ class JarvisAiService {
             - SHARE_TEXT: actionParam = text to share via Android share sheet.
             - KEEP_AWAKE_ON / KEEP_AWAKE_OFF: keep screen awake toggle.
             - DAILY_BRIEFING: summarize user's battery, tasks, and reminders warmly.
+            - PLAY_YOUTUBE: search or play a specific song/video on YouTube; actionParam = search query.
+            - SEND_WHATSAPP: send a WhatsApp message; actionParam = phone digits (or empty), actionSecondary = message text.
+            - ADD_EXPENSE: log a spending item; actionParam = "title|amount" (e.g. "Chai|20"), actionSecondary = FOOD/TRAVEL/SHOPPING/BILLS/HEALTH/OTHER.
+            - ADD_HABIT: create a daily habit; actionParam = habit title, actionSecondary = target label (e.g. "30 min").
+            - CHECK_HABIT: mark an existing habit done for today; actionParam = habit name.
+            - CHECK_WEATHER: fetch live weather; actionParam = city name (or empty for GPS location).
+            - START_POMODORO: start focus timer; actionParam = minutes integer (e.g. "25").
+            - START_QUIZ: start a voice/interactive quiz; actionParam = topic name, actionSecondary = easy/medium/hard.
             - NONE: general Q&A, translation, coding help, brainstorming, jokes, calculations, conversation.
         """.trimIndent()
     }
@@ -267,7 +275,7 @@ class JarvisAiService {
                 "${settings.responseStyle.promptRule} Keep reply clear for speech (no markdown asterisks). User asks: ${prompt.ifBlank { "Describe what you see and highlight anything useful." }}"
             )
         }
-        return runWithFallback(primaryVisionModel, fallbackVisionModel) { model ->
+        val result = runWithFallback(primaryVisionModel, fallbackVisionModel) { model ->
             val buffer = StringBuilder()
             model.generateContentStream(fullPrompt).collect { chunk ->
                 val delta = chunk.text
@@ -278,6 +286,10 @@ class JarvisAiService {
             }
             buffer.toString()
         }
+        if (result.isBlank()) {
+            throw IllegalStateException("Vision model returned an empty response. Please try again.")
+        }
+        return result
     }
 
     suspend fun runQuickUtility(
@@ -296,5 +308,127 @@ class JarvisAiService {
         }
         if (text.isBlank()) throw IllegalStateException("Empty AI response.")
         return text
+    }
+
+    suspend fun summarizeDocumentBytes(
+        bytes: ByteArray,
+        mimeType: String,
+        fileName: String,
+        userPrompt: String,
+        settings: JarvisSettings,
+        onChunk: (String) -> Unit
+    ): String {
+        val fullPrompt = content {
+            inlineData(bytes, mimeType)
+            text(
+                "${settings.responseStyle.promptRule} Read the attached file ($fileName) carefully and extract the key text/points. ${userPrompt.ifBlank { "Give a clear, concise summary with main takeaways and action items." }}"
+            )
+        }
+        val result = runWithFallback(primaryVisionModel, fallbackVisionModel) { model ->
+            val buffer = StringBuilder()
+            model.generateContentStream(fullPrompt).collect { chunk ->
+                val delta = chunk.text
+                if (!delta.isNullOrEmpty()) {
+                    buffer.append(delta)
+                    onChunk(buffer.toString())
+                }
+            }
+            buffer.toString()
+        }
+        if (result.isBlank()) throw IllegalStateException("Could not extract summary from document.")
+        return result
+    }
+
+    suspend fun generateQuiz(
+        topic: String,
+        difficulty: String,
+        settings: JarvisSettings
+    ): List<QuizQuestion> {
+        val quizSchema = Schema.obj(
+            properties = mapOf(
+                "questions" to Schema.array(
+                    items = Schema.obj(
+                        properties = mapOf(
+                            "question" to Schema.string(description = "Clear multiple choice question"),
+                            "options" to Schema.array(items = Schema.string(), description = "Exactly 4 short answer options"),
+                            "correctIndex" to Schema.integer(description = "0-based index of the correct option (0..3)"),
+                            "explanation" to Schema.string(description = "Short 1-sentence explanation")
+                        )
+                    )
+                )
+            )
+        )
+        fun quizCfg(level: ThinkingLevel) = generationConfig {
+            responseMimeType = "application/json"
+            responseSchema = quizSchema
+            maxOutputTokens = 4096
+            thinkingConfig = thinkingConfig { thinkingLevel = level }
+        }
+        val primary = Firebase.ai.generativeModel(
+            modelName = "gemini-4-hydrogen",
+            generationConfig = quizCfg(ThinkingLevel.LOW)
+        )
+        val fallback = Firebase.ai.generativeModel(
+            modelName = "gemini-3.5-flash-lite",
+            generationConfig = quizCfg(ThinkingLevel.MINIMAL)
+        )
+        val langHint = when (settings.languageTag) {
+            "hi-IN" -> "Write in simple Hindi."
+            "en-IN" -> "Write in crisp English or light Hinglish."
+            else -> "Write in clear English."
+        }
+        val prompt = "Create 5 multiple-choice quiz questions on '$topic' at '$difficulty' difficulty. $langHint Make options distinct and accurate."
+        val jsonStr = runWithFallback(primary, fallback) { model ->
+            val buf = StringBuilder()
+            model.generateContentStream(prompt).collect { chunk ->
+                buf.append(chunk.text.orEmpty())
+            }
+            buf.toString()
+        }
+        if (jsonStr.isBlank()) throw IllegalStateException("Quiz generation returned empty JSON.")
+        val arr = JSONObject(jsonStr).getJSONArray("questions")
+        val list = mutableListOf<QuizQuestion>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.getJSONObject(i)
+            val optsArr = obj.getJSONArray("options")
+            val opts = (0 until optsArr.length()).map { optsArr.getString(it) }
+            if (opts.size >= 2) {
+                list += QuizQuestion(
+                    question = obj.getString("question"),
+                    options = opts.take(4),
+                    correctIndex = obj.optInt("correctIndex", 0).coerceIn(0, (opts.size - 1).coerceAtMost(3)),
+                    explanation = obj.optString("explanation")
+                )
+            }
+        }
+        if (list.isEmpty()) throw IllegalStateException("No quiz questions generated.")
+        return list
+    }
+
+    suspend fun extractQrOrOcr(
+        bitmap: Bitmap,
+        qrMode: Boolean
+    ): String {
+        val instruction = if (qrMode) {
+            "Carefully inspect this image for any QR code, barcode, URL, Wi-Fi code, UPI ID, or product code. " +
+                "Return the decoded value or exact text clearly on the first line, followed by a brief 1-line note if helpful. " +
+                "If no code is visible, clearly say 'No QR or barcode found in this image.'."
+        } else {
+            "Perform accurate verbatim OCR on this image (supporting English, Hindi/Devanagari, and Hinglish). " +
+                "Output ONLY the extracted clean text preserving line breaks, with no extra commentary."
+        }
+        val fullPrompt = content {
+            image(bitmap)
+            text(instruction)
+        }
+        val result = runWithFallback(primaryVisionModel, fallbackVisionModel) { model ->
+            val buf = StringBuilder()
+            model.generateContentStream(fullPrompt).collect { chunk ->
+                buf.append(chunk.text.orEmpty())
+            }
+            buf.toString()
+        }
+        if (result.isBlank()) throw IllegalStateException("Could not read text or code from image.")
+        return result.trim()
     }
 }

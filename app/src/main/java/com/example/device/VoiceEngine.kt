@@ -1,7 +1,9 @@
 package com.example.device
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -11,6 +13,7 @@ import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -23,12 +26,15 @@ class VoiceEngine(
     private val context: Context,
     private val onFinalTranscript: (String) -> Unit,
     private val onSpeechFinished: () -> Unit,
-    private val onErrorMessage: (String) -> Unit
+    private val onErrorMessage: (String) -> Unit,
+    private val onPermissionMissing: () -> Unit = {}
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var speechRecognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
     private var ttsReady: Boolean = false
+    @Volatile
+    private var manuallyStopped: Boolean = false
 
     private val _listening = MutableStateFlow(false)
     val listening: StateFlow<Boolean> = _listening.asStateFlow()
@@ -80,14 +86,24 @@ class VoiceEngine(
     fun isRecognitionAvailable(): Boolean =
         SpeechRecognizer.isRecognitionAvailable(context)
 
+    fun hasAudioPermission(): Boolean =
+        ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
     fun startListening(languageTag: String) {
         mainHandler.post {
             stopSpeaking()
+            if (!hasAudioPermission()) {
+                _listening.value = false
+                onPermissionMissing()
+                onErrorMessage("Microphone permission required for voice control.")
+                return@post
+            }
             if (!isRecognitionAvailable()) {
                 onErrorMessage("Speech recognition service unavailable on this device. You can type commands below.")
                 return@post
             }
             try {
+                manuallyStopped = false
                 destroyRecognizerOnly()
                 val recognizer = SpeechRecognizer.createSpeechRecognizer(context)
                 speechRecognizer = recognizer
@@ -117,6 +133,13 @@ class VoiceEngine(
                         _listening.value = false
                         _rmsLevel.value = 0f
                         _partialText.value = ""
+                        if (manuallyStopped) {
+                            manuallyStopped = false
+                            return
+                        }
+                        if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+                            onPermissionMissing()
+                        }
                         val message = when (error) {
                             SpeechRecognizer.ERROR_NO_MATCH -> "No speech detected. Tap mic and try again."
                             SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Listening timed out."
@@ -171,6 +194,7 @@ class VoiceEngine(
 
     fun stopListening() {
         mainHandler.post {
+            manuallyStopped = true
             try {
                 speechRecognizer?.stopListening()
                 speechRecognizer?.cancel()
@@ -202,7 +226,11 @@ class VoiceEngine(
             tts?.setPitch(pitch.coerceIn(0.6f, 1.5f))
             val utteranceId = UUID.randomUUID().toString()
             _speaking.value = true
-            tts?.speak(clean, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+            val speakResult = tts?.speak(clean, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+            if (speakResult == TextToSpeech.ERROR) {
+                _speaking.value = false
+                onErrorMessage("Text-to-Speech failed on this device.")
+            }
         } catch (e: Exception) {
             Log.e(TAG, "TTS speak failed", e)
             _speaking.value = false

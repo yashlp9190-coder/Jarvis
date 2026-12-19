@@ -64,6 +64,35 @@ class PhoneController(private val context: Context) {
     @Volatile
     private var torchEnabled: Boolean = false
     private var sosJob: Job? = null
+    private var torchCallbackRegistered = false
+
+    private val torchCallback = object : CameraManager.TorchCallback() {
+        override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
+            if (cameraId == torchCameraId) {
+                torchEnabled = enabled
+            }
+        }
+    }
+
+    init {
+        try {
+            val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+            cameraManager?.registerTorchCallback(torchCallback, mainHandler)
+            torchCallbackRegistered = true
+        } catch (e: Exception) {
+            Log.w(TAG, "TorchCallback registration failed", e)
+        }
+    }
+
+    fun release() {
+        stopSos()
+        if (torchCallbackRegistered) {
+            try {
+                cameraManager?.unregisterTorchCallback(torchCallback)
+            } catch (_: Exception) {}
+            torchCallbackRegistered = false
+        }
+    }
 
     fun hasFlashlight(): Boolean =
         torchCameraId != null || context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_FLASH)
@@ -381,10 +410,56 @@ class PhoneController(private val context: Context) {
         return startSafe(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), label, "Opened $label.")
     }
 
+    fun searchYouTube(query: String): ActionResult {
+        val clean = query.trim().ifBlank { "trending" }
+        val appSearch = Intent(Intent.ACTION_SEARCH).apply {
+            setPackage("com.google.android.youtube")
+            putExtra("query", clean)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val firstTry = startSafe(appSearch, "YouTube: $clean", "Searching YouTube for $clean.")
+        if (firstTry.executed) return firstTry
+        val webYt = Intent(
+            Intent.ACTION_VIEW,
+            Uri.parse("https://www.youtube.com/results?search_query=${Uri.encode(clean)}")
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return startSafe(webYt, "YouTube Web", "Opened YouTube search for $clean.")
+    }
+
+    fun sendWhatsApp(rawPhone: String, message: String): ActionResult {
+        val digits = rawPhone.filter { it.isDigit() }
+        val msg = message.trim()
+        if (digits.isNotEmpty()) {
+            val waUrl = "https://api.whatsapp.com/send?phone=$digits&text=${Uri.encode(msg)}"
+            val waIntent = Intent(Intent.ACTION_VIEW, Uri.parse(waUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            return startSafe(waIntent, "WhatsApp Ready", "Opened WhatsApp chat for $digits.")
+        }
+        val shareWa = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            setPackage("com.whatsapp")
+            putExtra(Intent.EXTRA_TEXT, msg)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val direct = startSafe(shareWa, "WhatsApp Message", "Opened WhatsApp with your message.")
+        if (direct.executed) return direct
+        val fallbackUrl = "https://api.whatsapp.com/send?text=${Uri.encode(msg)}"
+        return startSafe(
+            Intent(Intent.ACTION_VIEW, Uri.parse(fallbackUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            "WhatsApp Web",
+            "Opened WhatsApp message composer."
+        )
+    }
+
     fun launchApp(appKey: String): ActionResult {
         val key = appKey.lowercase().trim()
         if (key.contains("setting")) return openSettings("main")
         if (key.contains("camera")) return openCamera()
+        if (key.startsWith("youtube ") && key.removePrefix("youtube ").isNotBlank()) {
+            val query = key.removePrefix("youtube ").trim()
+            val ytSearch = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=${Uri.encode(query)}"))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            return startSafe(ytSearch, "YouTube Search", "Opened YouTube search for $query.")
+        }
 
         val target = when {
             key.contains("youtube") -> "com.google.android.youtube" to "https://m.youtube.com"

@@ -218,3 +218,50 @@ test("Cross-user access, ghost fields, future timestamps, and immutable edits ar
     })
   );
 });
+
+test("Owner can CRUD expenses and habits; negative values & cross-user blocked", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const created = new Date(Date.now() - 5000);
+  const updated = new Date(Date.now() - 1000);
+
+  await assertSucceeds(
+    aliceDb.collection(`users/${ALICE_UID}/expenses`).doc("exp_1").set({
+      title: "Chai & Snacks",
+      amount: 45.5,
+      category: "FOOD",
+      note: "Evening break",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertFails(bobDb.collection(`users/${ALICE_UID}/expenses`).get());
+  await assertFails(
+    aliceDb.collection(`users/${ALICE_UID}/expenses`).doc("exp_bad").set({
+      title: "Negative",
+      amount: -10,
+      category: "FOOD",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection(`users/${ALICE_UID}/habits`).doc("hab_1").set({
+      title: "Morning Walk",
+      targetLabel: "30 min daily",
+      streak: 1,
+      lastDoneDay: "2026-12-19",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection(`users/${ALICE_UID}/habits`).doc("hab_1").update({
+      streak: 2,
+      lastDoneDay: "2026-12-20",
+      updatedAt: updated,
+    })
+  );
+  await assertFails(bobDb.collection(`users/${ALICE_UID}/habits`).doc("hab_1").get());
+});

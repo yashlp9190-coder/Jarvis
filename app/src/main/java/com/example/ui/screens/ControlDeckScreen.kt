@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.Calculate
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.Chat
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.FlashlightOff
@@ -66,6 +67,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -137,7 +139,7 @@ fun ControlDeckScreen(
                     icon = Icons.Rounded.Memory,
                     title = "RAM",
                     value = "${(ramPct * 100).toInt()}%",
-                    detail = "${telemetry.ramUsedMb / 1024} / ${telemetry.ramTotalMb / 1024} GB",
+                    detail = "%.1f / %.1f GB".format(telemetry.ramUsedMb / 1024f, telemetry.ramTotalMb / 1024f),
                     progress = ramPct,
                     accent = ArcCyan,
                     modifier = Modifier.weight(1f)
@@ -214,28 +216,32 @@ fun ControlDeckScreen(
                         }
                     }
                     Spacer(Modifier.height(10.dp))
-                    val mediaPct = (telemetry.mediaVolume * 100f / telemetry.mediaMaxVolume.coerceAtLeast(1))
+                    val systemMediaPct = (telemetry.mediaVolume * 100f / telemetry.mediaMaxVolume.coerceAtLeast(1))
+                    var mediaDragPct by remember(telemetry.mediaVolume, telemetry.mediaMaxVolume) { mutableFloatStateOf(systemMediaPct) }
                     Text(
-                        text = "Media Volume: ${mediaPct.toInt()}%",
+                        text = "Media Volume: ${mediaDragPct.toInt()}%",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Slider(
-                        value = mediaPct,
-                        onValueChange = { viewModel.setVolume(AudioManager.STREAM_MUSIC, it.toInt()) },
+                        value = mediaDragPct,
+                        onValueChange = { mediaDragPct = it },
+                        onValueChangeFinished = { viewModel.setVolume(AudioManager.STREAM_MUSIC, mediaDragPct.toInt()) },
                         valueRange = 0f..100f,
                         colors = SliderDefaults.colors(thumbColor = ArcCyan, activeTrackColor = ArcCyan)
                     )
 
-                    val ringPct = (telemetry.ringVolume * 100f / telemetry.ringMaxVolume.coerceAtLeast(1))
+                    val systemRingPct = (telemetry.ringVolume * 100f / telemetry.ringMaxVolume.coerceAtLeast(1))
+                    var ringDragPct by remember(telemetry.ringVolume, telemetry.ringMaxVolume) { mutableFloatStateOf(systemRingPct) }
                     Text(
-                        text = "Ring Volume: ${ringPct.toInt()}%",
+                        text = "Ring Volume: ${ringDragPct.toInt()}%",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Slider(
-                        value = ringPct,
-                        onValueChange = { viewModel.setVolume(AudioManager.STREAM_RING, it.toInt()) },
+                        value = ringDragPct,
+                        onValueChange = { ringDragPct = it },
+                        onValueChangeFinished = { viewModel.setVolume(AudioManager.STREAM_RING, ringDragPct.toInt()) },
                         valueRange = 0f..100f,
                         colors = SliderDefaults.colors(thumbColor = EmeraldReady, activeTrackColor = EmeraldReady)
                     )
@@ -383,6 +389,34 @@ fun ControlDeckScreen(
                             Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
                             Text("Web", maxLines = 1)
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                val query = toolInput.trim().ifBlank { "lofi focus music" }
+                                viewModel.openSystemAction("YouTube") { it.searchYouTube(query) }
+                            },
+                            modifier = Modifier.weight(1f).testTag("control_youtube_search_button")
+                        ) {
+                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = CoralAlert, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("YT Play", maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                val msg = toolInput.trim()
+                                viewModel.openSystemAction("WhatsApp") { it.sendWhatsApp("", msg) }
+                            },
+                            modifier = Modifier.weight(1f).testTag("control_whatsapp_button")
+                        ) {
+                            Icon(Icons.Rounded.Chat, contentDescription = null, tint = EmeraldReady, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("WhatsApp", maxLines = 1)
                         }
                     }
 

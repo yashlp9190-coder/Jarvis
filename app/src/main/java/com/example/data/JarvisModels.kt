@@ -101,11 +101,33 @@ enum class JarvisActionType {
     SHARE_TEXT,
     KEEP_AWAKE_ON,
     KEEP_AWAKE_OFF,
-    DAILY_BRIEFING;
+    DAILY_BRIEFING,
+    PLAY_YOUTUBE,
+    SEND_WHATSAPP,
+    ADD_EXPENSE,
+    ADD_HABIT,
+    CHECK_HABIT,
+    CHECK_WEATHER,
+    START_POMODORO,
+    START_QUIZ;
 
     companion object {
         fun fromRaw(raw: String?): JarvisActionType =
             entries.firstOrNull { it.name.equals(raw?.trim(), ignoreCase = true) } ?: NONE
+    }
+}
+
+enum class ExpenseCategory(val label: String) {
+    FOOD("Food"),
+    TRAVEL("Travel"),
+    SHOPPING("Shopping"),
+    BILLS("Bills"),
+    HEALTH("Health"),
+    OTHER("Other");
+
+    companion object {
+        fun fromRaw(raw: String?): ExpenseCategory =
+            entries.firstOrNull { it.name.equals(raw?.trim(), ignoreCase = true) } ?: OTHER
     }
 }
 
@@ -213,11 +235,84 @@ data class JarvisSettings(
     val userNickname: String = "Boss",
     val speechRate: Float = 1.02f,
     val speechPitch: Float = 0.96f,
-    val keepScreenAwake: Boolean = false
+    val keepScreenAwake: Boolean = false,
+    val monthlyBudget: Float = 0f
 )
 
 sealed interface DataUiState<out T> {
     data object Loading : DataUiState<Nothing>
     data class Success<T>(val data: T) : DataUiState<T>
     data class Error(val message: String) : DataUiState<Nothing>
+}
+
+@Keep
+@IgnoreExtraProperties
+data class ExpenseItem(
+    @DocumentId val id: String = "",
+    val title: String = "",
+    val amount: Double = 0.0,
+    val category: String = ExpenseCategory.OTHER.name,
+    val note: String? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class HabitItem(
+    @DocumentId val id: String = "",
+    val title: String = "",
+    val targetLabel: String = "Daily",
+    val streak: Long = 0L,
+    val lastDoneDay: String? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+data class WeatherSnapshot(
+    val locationName: String = "",
+    val tempC: Double = 0.0,
+    val feelsLikeC: Double = 0.0,
+    val humidityPercent: Int = 0,
+    val windKmh: Double = 0.0,
+    val highC: Double = 0.0,
+    val lowC: Double = 0.0,
+    val condition: String = "",
+    val daytime: Boolean = true,
+    val latitude: Double = 0.0,
+    val longitude: Double = 0.0
+)
+
+data class SensorTelemetry(
+    val azimuthDeg: Float = 0f,
+    val tiltXDeg: Float = 0f,
+    val tiltYDeg: Float = 0f,
+    val lightLux: Float = 0f,
+    val speedKmh: Float = 0f,
+    val altitudeMeters: Double? = null,
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    val hasAccelerometer: Boolean = false,
+    val hasMagnetometer: Boolean = false,
+    val hasLightSensor: Boolean = false,
+    val gpsActive: Boolean = false
+)
+
+data class QuizQuestion(
+    val question: String,
+    val options: List<String>,
+    val correctIndex: Int,
+    val explanation: String
+)
+
+data class QuizSessionState(
+    val topic: String = "",
+    val questions: List<QuizQuestion> = emptyList(),
+    val currentIndex: Int = 0,
+    val selectedOption: Int? = null,
+    val score: Int = 0,
+    val loading: Boolean = false,
+    val error: String? = null
+) {
+    val finished: Boolean get() = questions.isNotEmpty() && currentIndex >= questions.size
 }

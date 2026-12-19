@@ -81,6 +81,24 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
+    function isValidExpense(data) {
+      return data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             (data.amount is int || data.amount is float) && data.amount >= 0 && data.amount <= 10000000 &&
+             data.category is string && data.category in ['FOOD', 'TRAVEL', 'SHOPPING', 'BILLS', 'HEALTH', 'OTHER'] &&
+             (!('note' in data) || (data.note is string && data.note.size() <= 200)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidHabit(data) {
+      return data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.targetLabel is string && data.targetLabel.size() >= 1 && data.targetLabel.size() <= 60 &&
+             data.streak is int && data.streak >= 0 && data.streak <= 10000 &&
+             (!('lastDoneDay' in data) || (data.lastDoneDay is string && data.lastDoneDay.size() <= 16)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
     match /users/{userId}/messages/{messageId} {
       allow list: if isOwner(userId);
       allow get: if isOwner(userId) && isValidId(messageId);
@@ -160,6 +178,38 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt &&
                        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'triggerPhrase', 'iconKey', 'torchAction', 'targetVolumePercent', 'openAppKey', 'timerMinutes', 'keepScreenAwake', 'speakMessage', 'runCount', 'updatedAt']);
       allow delete: if isOwner(userId) && isValidId(routineId);
+    }
+
+    match /users/{userId}/expenses/{expenseId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(expenseId);
+      allow create: if isOwner(userId) &&
+                       isValidId(expenseId) &&
+                       incoming().keys().hasAll(['title', 'amount', 'category', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['title', 'amount', 'category', 'note', 'createdAt', 'updatedAt']) &&
+                       isValidExpense(incoming());
+      allow update: if isOwner(userId) &&
+                       isValidId(expenseId) &&
+                       isValidExpense(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['title', 'amount', 'category', 'note', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(expenseId);
+    }
+
+    match /users/{userId}/habits/{habitId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(habitId);
+      allow create: if isOwner(userId) &&
+                       isValidId(habitId) &&
+                       incoming().keys().hasAll(['title', 'targetLabel', 'streak', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['title', 'targetLabel', 'streak', 'lastDoneDay', 'createdAt', 'updatedAt']) &&
+                       isValidHabit(incoming());
+      allow update: if isOwner(userId) &&
+                       isValidId(habitId) &&
+                       isValidHabit(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['title', 'targetLabel', 'streak', 'lastDoneDay', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(habitId);
     }
   }
 }

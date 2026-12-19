@@ -23,6 +23,7 @@ class JarvisPreferences(private val context: Context) {
         val SPEECH_RATE = floatPreferencesKey("speech_rate")
         val SPEECH_PITCH = floatPreferencesKey("speech_pitch")
         val KEEP_AWAKE = booleanPreferencesKey("keep_screen_awake")
+        val MONTHLY_BUDGET = floatPreferencesKey("monthly_budget")
     }
 
     val settings: Flow<JarvisSettings> = context.jarvisDataStore.data.map { prefs ->
@@ -34,7 +35,8 @@ class JarvisPreferences(private val context: Context) {
             userNickname = prefs[Keys.NICKNAME]?.takeIf { it.isNotBlank() } ?: "Boss",
             speechRate = (prefs[Keys.SPEECH_RATE] ?: 1.02f).coerceIn(0.6f, 1.8f),
             speechPitch = (prefs[Keys.SPEECH_PITCH] ?: 0.96f).coerceIn(0.6f, 1.5f),
-            keepScreenAwake = prefs[Keys.KEEP_AWAKE] ?: false
+            keepScreenAwake = prefs[Keys.KEEP_AWAKE] ?: false,
+            monthlyBudget = (prefs[Keys.MONTHLY_BUDGET] ?: 0f).coerceAtLeast(0f)
         )
     }
 
@@ -68,5 +70,9 @@ class JarvisPreferences(private val context: Context) {
 
     suspend fun setKeepScreenAwake(enabled: Boolean) {
         context.jarvisDataStore.edit { it[Keys.KEEP_AWAKE] = enabled }
+    }
+
+    suspend fun setMonthlyBudget(budget: Float) {
+        context.jarvisDataStore.edit { it[Keys.MONTHLY_BUDGET] = budget.coerceAtLeast(0f) }
     }
 }
